@@ -1,0 +1,17 @@
+groups:
+  - name: warehouse
+    rules:
+      - alert: WarehouseConsumerLagHigh
+        expr: sum(consumer_lag{topic="warehouse-events"}) > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Warehouse consumer is more than 100 events behind"
+      - alert: WarehouseProjectorUnhealthy
+        expr: up{job="warehouse"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Warehouse projector metrics endpoint is unavailable"

@@ -1,0 +1,28 @@
+{
+  "type": "record",
+  "name": "WarehouseEvent",
+  "namespace": "warehouse",
+  "fields": [
+    {"name": "event_id", "type": "string"},
+    {"name": "event_type", "type": "string"},
+    {"name": "product_id", "type": "string"},
+    {"name": "zone_id", "type": "string"},
+    {"name": "quantity", "type": "long"},
+    {"name": "version", "type": "long"},
+    {"name": "occurred_at", "type": "string"},
+    {"name": "to_zone_id", "type": ["null", "string"], "default": null},
+    {"name": "order_id", "type": ["null", "string"], "default": null},
+    {
+      "name": "items",
+      "type": ["null", {"type": "array", "items": {
+        "type": "record", "name": "OrderItem", "fields": [
+          {"name": "product_id", "type": "string"},
+          {"name": "zone_id", "type": "string"},
+          {"name": "quantity", "type": "long"},
+          {"name": "version", "type": ["null", "long"], "default": null}
+        ]
+      }}],
+      "default": null
+    }
+  ]
+}
