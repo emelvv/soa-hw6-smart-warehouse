@@ -10,3 +10,6 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["app:8080"]
+  - job_name: warehouse-lag
+    static_configs:
+      - targets: ["lag-exporter:8080"]

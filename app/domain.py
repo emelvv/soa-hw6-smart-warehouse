@@ -151,9 +151,9 @@ def transition(
             raise RejectedEvent("INSUFFICIENT_RESERVED", "release exceeds reserved stock")
         src = replace(src, reserved=src.reserved - qty)
     elif kind == "INVENTORY_COUNTED":
-        if qty < src.reserved:
-            raise RejectedEvent("COUNT_BELOW_RESERVED", "count is below current reservations")
-        src = replace(src, on_hand=qty)
+        # A count reports the free stock in this zone. Reservations remain
+        # committed, so physical stock is counted availability plus reserve.
+        src = replace(src, on_hand=qty + src.reserved)
     elif kind == "ORDER_CREATED":
         if order is not None:
             raise RejectedEvent("ORDER_EXISTS", "order_id already exists")

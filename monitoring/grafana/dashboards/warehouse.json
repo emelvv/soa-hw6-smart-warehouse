@@ -14,7 +14,7 @@
       "type": "timeseries",
       "gridPos": {"x": 0, "y": 0, "w": 12, "h": 9},
       "datasource": {"type": "prometheus", "uid": "warehouse-prometheus"},
-      "targets": [{"refId": "A", "expr": "consumer_lag{topic=\"warehouse-events\"}", "legendFormat": "partition {{partition}}"}]
+      "targets": [{"refId": "A", "expr": "consumer_lag{job=\"warehouse-lag\",topic=\"warehouse-events\"}", "legendFormat": "partition {{partition}}"}]
     },
     {
       "id": 2,

@@ -2,7 +2,7 @@ groups:
   - name: warehouse
     rules:
       - alert: WarehouseConsumerLagHigh
-        expr: sum(consumer_lag{topic="warehouse-events"}) > 100
+        expr: sum(consumer_lag{job="warehouse-lag",topic="warehouse-events"}) > 100
         for: 2m
         labels:
           severity: warning

@@ -33,17 +33,21 @@ class TransitionTest(unittest.TestCase):
             product, zones, order = changed.product, changed.zones, changed.order
             if item["version"] == 6:
                 self.assertEqual((product.on_hand, product.reserved), (75, 30))
-        self.assertEqual((product.on_hand, product.reserved), (90, 20))
-        self.assertEqual((zones["A"].on_hand, zones["A"].reserved), (70, 20))
+        self.assertEqual((product.on_hand, product.reserved), (110, 20))
+        self.assertEqual((zones["A"].on_hand, zones["A"].reserved, zones["A"].available), (90, 20, 70))
         self.assertEqual((zones["B"].on_hand, zones["B"].reserved), (20, 0))
         self.assertEqual(order.status, "COMPLETED")
 
-    def test_invalid_shipment_and_count(self):
+    def test_invalid_shipment_and_counted_availability(self):
         current = Product(5, 3, 1)
         zones = {"A": Zone(5, 3, 1)}
-        for bad in (event("PRODUCT_SHIPPED", 3, 2), event("INVENTORY_COUNTED", 2, 2)):
-            with self.assertRaises(RejectedEvent):
-                transition(bad, current, zones)
+        with self.assertRaises(RejectedEvent):
+            transition(event("PRODUCT_SHIPPED", 3, 2), current, zones)
+        counted = transition(event("INVENTORY_COUNTED", 2, 2), current, zones)
+        self.assertEqual((counted.zones["A"].on_hand, counted.zones["A"].reserved), (5, 3))
+        self.assertEqual(counted.zones["A"].available, 2)
+        zero = transition(event("INVENTORY_COUNTED", 0, 2), current, zones)
+        self.assertEqual((zero.zones["A"].on_hand, zero.zones["A"].available), (3, 0))
 
     def test_order_release_updates_order_and_reservation(self):
         current = Product(10, 4, 2)

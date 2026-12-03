@@ -4,7 +4,7 @@
 
 ## Быстрый запуск
 
-Нужны Docker и `docker-compose`. Для трёх узлов Cassandra вместе с Kafka и мониторингом выделите Docker VM **не менее 10–12 ГБ RAM**. Первый запуск скачивает образы и последовательно поднимает Cassandra; обычно это занимает несколько минут.
+Нужны Docker и `docker-compose`. Для трёх узлов Cassandra вместе с Kafka и мониторингом выделите Docker VM **не менее 10–12 ГБ RAM**. Первый запуск скачивает образы и последовательно поднимает Cassandra; обычно это занимает несколько минут. Миграция CQL и конфигурация мониторинга входят в образы, поэтому стенд работает и в Colima с ограниченным доступом к папкам Mac.
 
 ```bash
 docker-compose up --build -d
@@ -39,6 +39,8 @@ flowchart LR
     C -->|manual commit after Cassandra write| K
     C -->|invalid event + reason| D[Kafka warehouse-events-dlq]
     C -->|/metrics| P[Prometheus]
+    K -->|committed and latest offsets| L[Kafka lag exporter]
+    L -->|/metrics| P
     P --> G[Grafana]
 ```
 
@@ -53,7 +55,7 @@ flowchart LR
 | `PRODUCT_MOVED` | Переносит доступное количество между зонами, общий остаток неизменен. |
 | `PRODUCT_RESERVED` | Увеличивает резерв, проверяя доступное количество. |
 | `PRODUCT_RELEASED` | Снимает резерв; с `order_id` также закрывает однопозиционный заказ. |
-| `INVENTORY_COUNTED` | Устанавливает фактический остаток зоны, не ниже резерва. |
+| `INVENTORY_COUNTED` | Устанавливает доступный остаток зоны по результату пересчёта и сохраняет резерв. |
 | `ORDER_CREATED` | Создаёт заказ в статусе `CREATED` и резервирует каждую позицию. |
 | `ORDER_COMPLETED` | Списывает товары и резервы по позициям, переводит заказ в `COMPLETED`. |
 
@@ -99,7 +101,7 @@ curl -s http://127.0.0.1:8081/subjects/warehouse.ProductReceived/versions
 bash scripts/failover.sh
 ```
 
-Скрипт автоматически возвращает `cassandra-2` после проверки. Результат `PASS` означает, что два оставшихся узла обслужили `QUORUM`.
+Скрипт проверяет чтение с `ONE`, `QUORUM` и `ALL` при остановленном узле и автоматически возвращает `cassandra-2`. При двух доступных репликах `ONE` и `QUORUM` работают, а `ALL` требует все три реплики и возвращает ошибку.
 
 Проверка восстановления consumer после перезапуска (сообщение ждёт в Kafka, пока app выключен):
 
@@ -113,7 +115,20 @@ curl "http://127.0.0.1:18086/inventory/products/$product_id"
 
 Повторяйте последний `curl`, пока `last_version` не станет `1`. Consumer читает незафиксированное сообщение после рестарта. Логи: `docker-compose logs --tail=100 app`.
 
-Мониторинг: `/metrics` экспортирует `consumer_lag` по партициям, `events_processed_total{event_type,result}`, `event_processing_duration_seconds` histogram, `cassandra_write_errors_total`; Grafana показывает lag, throughput, ошибки записи и p95 длительности. В [`alerts.yml`](monitoring/alerts.yml) настроен `WarehouseConsumerLagHigh` при суммарном lag > 100 в течение 2 минут. Состояние правила видно на <http://127.0.0.1:9090/alerts>; для учебного стенда порог выбран небольшим. При остановке самого app сработает отдельное правило `WarehouseProjectorUnhealthy`, поскольку метрики перестанут отдаваться.
+### Проверка мониторинга и отставания
+
+`/metrics` обработчика экспортирует `consumer_lag` по партициям, `events_processed_total{event_type,result}`, гистограмму `event_processing_duration_seconds` и `cassandra_write_errors_total`. Отдельный `lag-exporter` опрашивает Kafka и измеряет отставание, даже когда обработчик остановлен. Grafana использует этот ряд для панели lag и метрики обработчика для пропускной способности, ошибок записи и p95 длительности.
+
+```bash
+docker-compose stop app
+docker-compose run --rm --no-deps app python -m scripts.lag_demo
+```
+
+Скрипт публикует 110 событий. В [Prometheus](http://127.0.0.1:9090) запрос `sum(consumer_lag{job="warehouse-lag"})` покажет накопившиеся события, а правило `WarehouseConsumerLagHigh` на [странице алертов](http://127.0.0.1:9090/alerts) сработает после двух минут выше 100. Затем восстановите обработку и проверьте, что отставание вернулось к нулю:
+
+```bash
+docker-compose start app
+```
 
 ## Ограничения
 

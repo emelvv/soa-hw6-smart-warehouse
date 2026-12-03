@@ -1,11 +1,13 @@
 """End-to-end exercise of all eight commands, Avro versions and the DLQ."""
 
+import base64
 import json
 import time
 from uuid import uuid4
 
 import requests
 from confluent_kafka import Consumer, Producer
+from prometheus_client.parser import text_string_to_metric_families
 
 from app import config
 from app.registry import Registry
@@ -53,6 +55,18 @@ def wait_for_dlq(event_id: str, timeout: float = 45) -> dict:
     raise AssertionError("invalid event did not reach DLQ")
 
 
+def processed_count(event_type: str, result: str) -> float:
+    response = requests.get(API + "/metrics", timeout=5)
+    response.raise_for_status()
+    for family in text_string_to_metric_families(response.text):
+        for sample in family.samples:
+            if (sample.name == "events_processed_total"
+                    and sample.labels.get("event_type") == event_type
+                    and sample.labels.get("result") == result):
+                return sample.value
+    return 0
+
+
 def main():
     until = time.monotonic() + 120
     while time.monotonic() < until:
@@ -95,9 +109,9 @@ def main():
         print(f"{index + 1}. {event['event_type']}: applied")
 
     state = get(f"/inventory/products/{product}")
-    assert (state["total_on_hand"], state["total_reserved"], state["available"]) == (90, 20, 70), state
+    assert (state["total_on_hand"], state["total_reserved"], state["available"]) == (110, 20, 90), state
     zones = {z["zone_id"]: z for z in state["zones"]}
-    assert (zones["A"]["on_hand"], zones["A"]["reserved"]) == (70, 20), zones
+    assert (zones["A"]["on_hand"], zones["A"]["reserved"], zones["A"]["available"]) == (90, 20, 70), zones
     assert (zones["B"]["on_hand"], zones["B"]["reserved"]) == (20, 0), zones
     assert get(f"/orders/{order_id}")["status"] == "COMPLETED"
     zone_a = {z["product_id"]: z for z in get("/inventory/zones/A")["products"]}
@@ -142,8 +156,19 @@ def main():
     assert get(f"/inventory/products/{item_a}")["total_on_hand"] == 90
     assert get(f"/inventory/products/{item_b}")["total_on_hand"] == 80
 
-    # Same event_id is ignored even after later state changes.
+    # Same event_id is deduplicated, rather than merely rejected as an old version.
+    duplicates_before = processed_count("PRODUCT_RECEIVED", "duplicate")
+    history_before_duplicate = get(f"/inventory/history/{product}")["events"]
     send(producer, registry, events[0], received_schema=1)
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        if processed_count("PRODUCT_RECEIVED", "duplicate") > duplicates_before:
+            break
+        time.sleep(0.3)
+    else:
+        raise AssertionError("repeated event_id was not deduplicated")
+    assert get(f"/inventory/products/{product}") == state
+    assert get(f"/inventory/history/{product}")["events"] == history_before_duplicate
     # Separate explicit out-of-order sequence from the assignment:
     # receive 100 at 12:00, ship 20 at 12:05, delayed receive 50 at 12:02.
     out_of_order_product = f"late-{suffix}"
@@ -187,11 +212,16 @@ def main():
     send(producer, registry, invalid)
     dlq = wait_for_dlq(invalid["event_id"])
     assert dlq["code"] == "BAD_QUANTITY", dlq
+    assert dlq["original_event"] == invalid, dlq
+    assert dlq["reason"] and dlq["failed_at"], dlq
+    assert dlq["source_topic"] == config.KAFKA_TOPIC, dlq
+    assert 0 <= dlq["source_partition"] < 3 and dlq["source_offset"] >= 0, dlq
+    assert registry.decode(base64.b64decode(dlq["original_payload_base64"], validate=True)) == invalid
     assert get(f"/inventory/products/{product}")["last_version"] == 8
     valid_after_dlq = make_event("PRODUCT_SHIPPED", product, "A", 5, 9)
     send(producer, registry, valid_after_dlq)
     after_dlq = wait_for_version(product, 9)
-    assert after_dlq["total_on_hand"] == 85, after_dlq
+    assert after_dlq["total_on_hand"] == 105, after_dlq
     print(json.dumps({
         "status": "PASS", "product": product, "order_id": order_id,
         "multi_order_id": multi_order_id,

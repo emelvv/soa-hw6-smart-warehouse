@@ -100,7 +100,7 @@ services:
       retries: 30
 
   cassandra-init:
-    image: cassandra:4.1.8
+    build: ./cql
     depends_on:
       cassandra-1:
         condition: service_healthy
@@ -108,16 +108,15 @@ services:
         condition: service_healthy
       cassandra-3:
         condition: service_healthy
-    volumes:
-      - ./cql:/migrations:ro
     entrypoint: ["/bin/sh", "-ec"]
     command: >
       "cqlsh cassandra-1 -f /migrations/001_schema.cql &&
        cqlsh cassandra-1 -e 'DESCRIBE KEYSPACE warehouse'"
 
   app:
+    image: soa-hw6-warehouse:local
     build: .
-    environment:
+    environment: &warehouse-env
       KAFKA_BOOTSTRAP: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       CASSANDRA_HOSTS: cassandra-1,cassandra-2,cassandra-3
@@ -135,18 +134,26 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  lag-exporter:
+    image: soa-hw6-warehouse:local
+    build: .
+    command: python -m app.lag_exporter
+    environment: *warehouse-env
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
   prometheus:
-    image: prom/prometheus:v2.55.1
+    build: ./monitoring
     ports:
       - "127.0.0.1:9090:9090"
-    volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
     depends_on:
       - app
+      - lag-exporter
 
   grafana:
-    image: grafana/grafana:12.0.0
+    build: ./monitoring/grafana
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: warehouse-demo
@@ -154,9 +161,6 @@ services:
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     ports:
       - "127.0.0.1:3000:3000"
-    volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
 
